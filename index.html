@@ -50,6 +50,8 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .hud span#livesEl { color: #fb7185; }
+
     .game-wrap {
       position: relative;
       width: 480px;
@@ -136,6 +138,7 @@
   <div class="hud">
     <div><span class="label">점수</span><span class="val" id="scoreEl">0</span></div>
     <div><span class="label">최고 점수</span><span class="val" id="bestEl">0</span></div>
+    <div><span class="label">목숨</span><span class="val" id="livesEl">♥ ♥ ♥</span></div>
     <div><span class="label">난이도</span><span class="val" id="levelEl">Lv.1</span></div>
   </div>
 
@@ -145,7 +148,8 @@
     <div class="overlay" id="startOverlay">
       <h1>운석 피하기</h1>
       <p>
-        떨어지는 운석을 피해 오래 살아남으세요.<br />
+        운석을 피하고 보호막을 모아 오래 버티세요.<br />
+        운석을 아슬아슬하게 피하면 보너스 점수!<br />
         <strong>← / →</strong> 또는 <strong>A / D</strong>, 또는 <strong>마우스/터치</strong>로 이동합니다.
       </p>
       <button id="startBtn">게임 시작</button>
@@ -168,6 +172,7 @@
     const scoreEl = document.getElementById("scoreEl");
     const bestEl = document.getElementById("bestEl");
     const levelEl = document.getElementById("levelEl");
+    const livesEl = document.getElementById("livesEl");
     const startOverlay = document.getElementById("startOverlay");
     const gameOverOverlay = document.getElementById("gameOverOverlay");
     const finalScoreEl = document.getElementById("finalScoreEl");
@@ -182,6 +187,8 @@
     // 게임 상태
     let state = "start"; // "start" | "playing" | "gameover"
     let score = 0;
+    let lives = 3;
+    let shield = 0;
     let elapsed = 0;
     let spawnTimer = 0;
     let shakeTime = 0;
@@ -206,6 +213,8 @@
 
     // 운석 배열
     let meteors = [];
+    let powerups = [];
+    let nearMisses = new Set();
 
     // 입력 상태
     const keys = { left: false, right: false };
@@ -253,14 +262,19 @@
 
     function resetGame() {
       score = 0;
+      lives = 3;
+      shield = 0;
       elapsed = 0;
       spawnTimer = 0.35;
       shakeTime = 0;
       meteors = [];
+      powerups = [];
+      nearMisses = new Set();
       player.x = canvas.width / 2;
       player.targetX = null;
       scoreEl.textContent = "0";
       levelEl.textContent = "Lv.1";
+      updateLives();
       newBestMsg.textContent = "";
     }
 
@@ -289,6 +303,10 @@
       gameOverOverlay.classList.remove("hidden");
     }
 
+    function updateLives() {
+      livesEl.textContent = "♥ ".repeat(lives).trim() + (shield > 0 ? " ✦" : "");
+    }
+
     startBtn.addEventListener("click", startGame);
     restartBtn.addEventListener("click", startGame);
 
@@ -315,6 +333,10 @@
       });
     }
 
+    function spawnPowerup() {
+      powerups.push({ x: 24 + Math.random() * (canvas.width - 48), y: -20, r: 13, vy: 125 });
+    }
+
     function update(dt) {
       // 배경 별 이동
       for (const s of stars) {
@@ -333,6 +355,7 @@
       if (state !== "playing") return;
 
       elapsed += dt;
+      if (shield > 0) shield = Math.max(0, shield - dt);
       score += dt * 15; // 초당 15점
       scoreEl.textContent = Math.floor(score);
 
@@ -363,6 +386,7 @@
       spawnTimer -= dt;
       if (spawnTimer <= 0) {
         spawnMeteor();
+        if (Math.random() < 0.16) spawnPowerup();
         const interval = Math.max(0.22, 0.78 - elapsed * 0.018);
         spawnTimer = interval * (0.75 + Math.random() * 0.5);
       }
@@ -390,8 +414,28 @@
         const hitDist = m.radius * 0.85 + player.radius * 0.75;
 
         if (dist < hitDist) {
-          endGame();
-          return;
+          if (shield > 0) {
+            meteors.splice(i, 1);
+            shield = 0;
+            shakeTime = 0.18;
+            updateLives();
+            continue;
+          }
+          lives--;
+          meteors.splice(i, 1);
+          shakeTime = 0.22;
+          updateLives();
+          if (lives <= 0) {
+            endGame();
+            return;
+          }
+          continue;
+        }
+
+        if (dist < hitDist + 22 && !nearMisses.has(m)) {
+          nearMisses.add(m);
+          score += 12;
+          scoreEl.textContent = Math.floor(score);
         }
 
         // 화면 아래로 벗어나면 제거 + 보너스 점수
@@ -399,6 +443,16 @@
           meteors.splice(i, 1);
           score += 5;
         }
+      }
+
+      for (let i = powerups.length - 1; i >= 0; i--) {
+        const p = powerups[i];
+        p.y += p.vy * dt;
+        if (Math.hypot(p.x - player.x, p.y - player.y) < p.r + player.radius) {
+          shield = 5;
+          updateLives();
+          powerups.splice(i, 1);
+        } else if (p.y > canvas.height + 20) powerups.splice(i, 1);
       }
     }
 
@@ -472,6 +526,21 @@
       // 운석 & 플레이어 그리기
       for (const m of meteors) {
         drawMeteor(m);
+      }
+      for (const p of powerups) {
+        ctx.save();
+        ctx.shadowColor = "#a78bfa";
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = "#a78bfa";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 15px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("✦", p.x, p.y);
+        ctx.restore();
       }
       drawPlayer();
 
